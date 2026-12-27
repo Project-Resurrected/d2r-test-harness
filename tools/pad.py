@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PAD_FILE = "d2r-testharness-pad.txt"
+REPLACE_TRIES, REPLACE_WAIT = 20, 0.01  # the plugin reads the file every 20 ms, for far less than that
 
 BUTTONS = {  # XINPUT_GAMEPAD_* masks
     "UP": 0x0001, "DOWN": 0x0002, "LEFT": 0x0004, "RIGHT": 0x0008,
@@ -183,7 +184,14 @@ def read_state(path: Path) -> State:
 def write_state(path: Path, s: State) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(s.line(), encoding="ascii")
-    os.replace(tmp, path)  # the plugin opens the file with delete sharing, so the swap is atomic for it
+    for tries_left in reversed(range(REPLACE_TRIES)):
+        try:
+            os.replace(tmp, path)  # atomic for the plugin, but Windows refuses it while the plugin has the file open
+            return
+        except PermissionError:
+            if not tries_left:
+                raise
+            time.sleep(REPLACE_WAIT)
 
 
 def main(argv: list[str] | None = None) -> int:
