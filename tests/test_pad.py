@@ -1,6 +1,10 @@
+import ctypes
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import pad  # noqa: E402
@@ -44,6 +48,47 @@ class PlanTests(unittest.TestCase):
         for bad in (["press", "Z"], ["stick", "L", "2", "0"], ["stick", "M", "0", "0"], ["jump"], ["key", "hold", "nope"], []):
             with self.assertRaises(pad.PadError):
                 pad.plan(bad, pad.State())
+
+
+class WriteTests(unittest.TestCase):
+    """Windows refuses to replace the state file while the plugin has it open (#7)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / pad.PAD_FILE
+        pad.write_state(self.path, pad.State())
+        self.pressed = pad.State(buttons=0x1000)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_write_waits_for_the_plugins_read(self):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        # GENERIC_READ, FILE_SHARE_READ | WRITE | DELETE, OPEN_EXISTING, as src/pad.cpp opens it
+        handle = ctypes.c_void_p(kernel32.CreateFileW(str(self.path), 0x80000000, 7, None, 3, 0x80, None))
+        self.assertNotEqual(handle.value, ctypes.c_void_p(-1).value)
+        waits = []
+
+        def finish_read(seconds):
+            waits.append(seconds)
+            if len(waits) == 3:
+                kernel32.CloseHandle(handle)
+
+        try:
+            with mock.patch.object(pad.time, "sleep", finish_read):
+                pad.write_state(self.path, self.pressed)
+        finally:
+            if len(waits) < 3:
+                kernel32.CloseHandle(handle)
+        self.assertEqual(len(waits), 3)
+        self.assertEqual(pad.read_state(self.path), self.pressed)
+
+    def test_write_gives_up_after_a_short_time(self):
+        with mock.patch.object(pad.os, "replace", side_effect=PermissionError) as replace, \
+                mock.patch.object(pad.time, "sleep") as sleep, self.assertRaises(PermissionError):
+            pad.write_state(self.path, self.pressed)
+        self.assertEqual(replace.call_count, 20)
+        self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 0.5)
 
 
 if __name__ == "__main__":

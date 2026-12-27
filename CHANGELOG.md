@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tools/pad.py` tries again for a moment when the plugin is reading the pad file, instead of failing.
 - Runs on loader 1.4.0: the harness no longer writes into D2RCore there, and the log names the input route.
 - The virtual pad reaches plugins in any folder under the game folder, mod-scoped plugins included.
 - Background controller menus use their own cursor after a click. D-pad navigation no longer moves the desktop pointer, and virtual clicks leave mouse capture with the foreground app.
